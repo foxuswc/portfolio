@@ -1,3 +1,5 @@
+import {rankReferences} from './search.js';
+import {listClips,putClip,deleteClip,timeLabel,captureFrame} from './media.js';
 import {stills} from './stills.js';
 const $ = id => document.getElementById(id);
 const refs = [
@@ -30,7 +32,7 @@ function writeStorage(key, value) {
 favorites = readStorage('sa-favorites', []);
 if (!Array.isArray(favorites)) favorites = [];
 function imageFor(r) {
-  const img = node('img'); img.src = stills[r.id]; img.alt = r.title + ' · AI 场景示意'; return img;
+  const img = node('img'); img.src = r.thumb || stills[r.id]; img.alt = r.title + (r.local ? ' · 视频画面' : ' · AI 场景示意'); return img;
 }
 function localParse(s) {
   const pick = (rules, fallback) => rules.filter(([re]) => re.test(s)).map(([,v]) => v).join('、') || fallback;
@@ -100,17 +102,21 @@ function renderFeature() {
   const wrap = node('div',null,'feature');
   wrap.append(imageFor(r));
   const top = node('div',null,'feature-top');
-  top.append(node('span','精选参考','pill'),node('span','AI 场景示意','pill'));
+  top.append(node('span',r.local ? '本地视频' : '精选参考','pill'),node('span',r.local ? timeLabel(r.start) + ' – ' + timeLabel(r.end) : 'AI 场景示意','pill'));
   const content = node('div',null,'feature-content'), copy = node('div');
   copy.append(node('div',r.camera + '  /  ' + r.tags.slice(0,2).join(' · '),'eyebrow'),node('h3',r.title),node('p',r.desc));
+  const reasons = matchReasons(r);
+  if (reasons.length) copy.append(node('p','匹配要素 · ' + reasons.slice(0,4).join(' / '),'match-reasons'));
   const actions = node('div',null,'feature-actions');
   actions.append(button(compare.includes(r.id) ? '移出对比' : '加入对比','outline',() => {toggleCompare(r.id); renderFeature();}),
     button('生成分镜 ↗','primary',() => generate(r)));
+  if (r.local) actions.prepend(button('播放片段','outline',() => previewClip(r)));
   content.append(copy,actions); wrap.append(top,content); $('feature').replaceChildren(wrap);
 }
 function cardFor(r, inSaved = false) {
   const card = node('article',null,'card' + (r.id === featured ? ' active' : ''));
   const thumb = node('div',null,'thumb'); thumb.append(imageFor(r));
+  if (r.local) thumb.append(node('span',timeLabel(r.start) + ' – ' + timeLabel(r.end),'media-badge'));
   const fav = button(favorites.includes(r.id) ? '★' : '☆',favorites.includes(r.id) ? 'faved' : '',() => toggleFavorite(r.id));
   fav.setAttribute('aria-label',favorites.includes(r.id) ? '取消收藏' : '收藏参考'); thumb.append(fav);
   const body = node('div',null,'card-body'), tags = node('div',null,'tags');
@@ -121,15 +127,31 @@ function cardFor(r, inSaved = false) {
     if (inSaved) navigate('workspace');
     $('feature').scrollIntoView({behavior:'smooth',block:'center'});
   }),button(compare.includes(r.id) ? '已加入对比' : '对比 +','',() => {toggleCompare(r.id); renderFeature();}));
-  body.append(node('h4',r.title),tags,actions); card.append(thumb,body); return card;
+  if (r.local) {
+    actions.append(button('播放','',() => previewClip(r)),button('删除','remove-clip',async () => {
+      if (!confirm('从当前浏览器删除这条视频参考？')) return;
+      try {
+        await deleteClip(r.id);
+        const index = refs.findIndex(x => x.id === r.id); if (index >= 0) refs.splice(index,1);
+        if (r.url) URL.revokeObjectURL(r.url);
+        favorites = favorites.filter(id => id !== r.id); compare = compare.filter(id => id !== r.id);
+        writeStorage('sa-favorites',favorites); updateCounts(); updateCompare();
+        if (featured === r.id) featured = refs[0].id;
+        if (selected?.id === r.id) selected = null;
+        renderFeature(); renderCards(); if (page === 'saved') renderSaved(); message('已删除本地视频参考。');
+      } catch { message('删除失败，请重试。'); }
+    }));
+  }
+  body.append(node('h4',r.title),tags);
+  const reasons = matchReasons(r);
+  if (reasons.length) body.append(node('p','匹配 · ' + reasons.slice(0,3).join(' / '),'card-match'));
+  body.append(actions); card.append(thumb,body); return card;
 }
 function rankedRefs() {
-  const f = Object.values(currentFields()).join(' ');
-  const q = $('filter').value.trim().toLowerCase();
-  return refs.map(r => ({r,score:r.tags.reduce((n,t) => n + (f.includes(t) ? 3 : 0),0) +
-    [...f].filter(c => c.trim() && (r.desc + r.camera).includes(c)).length / 12}))
-    .filter(({r}) => !q || [r.title,r.desc,r.camera,...r.tags].join(' ').toLowerCase().includes(q))
-    .sort((a,b) => b.score - a.score).map(x => x.r);
+  return rankReferences(refs,currentFields(),$('filter').value).map(x => x.ref);
+}
+function matchReasons(r) {
+  return rankReferences([r],currentFields())[0]?.matches || [];
 }
 function renderCards() {
   const list = rankedRefs();
@@ -219,3 +241,74 @@ $('compare-open').onclick = () => {
 $('close').onclick = () => $('dialog').close();
 showFields(localParse($('script').value)); refreshSearch(); updateCounts(); updateCompare();
 fetch('/api/config').then(r => r.json()).then(c => {ai = !!c.ai; $('mode').textContent = ai ? 'AI 已连接' : '本地演示';}).catch(() => {});
+
+// Video files stay on this device. IndexedDB stores the original file and a frame thumbnail.
+let importUrl = null, importFile = null, duration = 0;
+function addLocalClip(c) {
+  refs.push({...c,local:true,url:URL.createObjectURL(c.blob)});
+}
+function previewClip(r) {
+  const v = $('preview-video');
+  $('preview-title').textContent = r.title;
+  $('preview-range').textContent = '片段范围 · ' + timeLabel(r.start) + ' – ' + timeLabel(r.end);
+  v.src = r.url;
+  v.onloadedmetadata = () => {v.currentTime = r.start;};
+  v.ontimeupdate = () => { if (v.currentTime >= r.end) {v.pause(); v.currentTime = r.start;} };
+  $('preview-dialog').showModal();
+}
+$('preview-close').onclick = () => $('preview-dialog').close();
+$('preview-dialog').addEventListener('close',() => {
+  const v = $('preview-video'); v.pause(); v.removeAttribute('src'); v.load();
+});
+function importMessage(s) { $('import-status').textContent = s; }
+function resetImport() {
+  const v = $('import-video'); v.pause(); v.removeAttribute('src'); v.load(); v.hidden = true;
+  if (importUrl) URL.revokeObjectURL(importUrl);
+  importUrl = importFile = null; duration = 0;
+  $('import-form').reset(); importMessage('');
+}
+$('import-open').onclick = () => {resetImport(); $('import-dialog').showModal();};
+$('import-close').onclick = () => $('import-dialog').close();
+$('import-dialog').addEventListener('close',resetImport);
+$('media-file').onchange = () => {
+  const file = $('media-file').files[0], v = $('import-video');
+  v.pause(); v.removeAttribute('src'); v.load(); v.hidden = true;
+  if (importUrl) URL.revokeObjectURL(importUrl);
+  importUrl = importFile = null; duration = 0;
+  if (!file) return;
+  if (file.size > 200*1024*1024) {importMessage('请选择不超过 200 MB 的视频。'); return;}
+  importFile = file; importUrl = URL.createObjectURL(file);
+  v.onloadedmetadata = () => {
+    duration = v.duration;
+    if (!Number.isFinite(duration) || duration < 0.1) {duration = 0; importMessage('无法读取视频时长。'); return;}
+    $('clip-start').value = '0'; $('clip-end').value = String(Math.min(5,Math.floor(duration*10)/10));
+    $('clip-end').max = String(duration); $('clip-start').max = String(duration);
+    v.hidden = false; importMessage('视频时长 ' + timeLabel(duration) + '，请设置参考片段。');
+  };
+  v.onerror = () => {duration = 0; importMessage('此浏览器无法解码该视频，请尝试 MP4 或 WebM。');};
+  v.src = importUrl; importMessage('正在读取视频…');
+};
+$('import-form').onsubmit = async event => {
+  event.preventDefault();
+  const start = Number($('clip-start').value), end = Number($('clip-end').value);
+  if (!importFile || !duration || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > duration) {
+    importMessage('请确认视频可读取，且片段起止时间在视频范围内。'); return;
+  }
+  const title = $('clip-title').value.trim(), tags = $('clip-tags').value.split(/[,，、]/).map(t => t.trim()).filter(Boolean).slice(0,8);
+  const desc = $('clip-desc').value.trim(), camera = $('clip-camera').value.trim();
+  if (!title || !tags.length || !desc || !camera) {importMessage('请填写完整的参考信息。'); return;}
+  $('import-submit').disabled = true;
+  try {
+    const v = $('import-video'); v.pause();
+    const thumb = await captureFrame(v,start);
+    const c = {id:'local-' + crypto.randomUUID(),title,tags,desc,camera,start,end,thumb,blob:importFile};
+    await putClip(c); addLocalClip(c);
+    featured = c.id; renderFeature(); renderCards();
+    $('import-dialog').close(); message('视频参考已保存到当前浏览器。');
+  } catch {importMessage('保存失败，请检查浏览器存储空间和视频格式。');}
+  finally {$('import-submit').disabled = false;}
+};
+listClips().then(list => {
+  for (const c of list) addLocalClip(c);
+  if (list.length) {renderCards(); if (page === 'saved') renderSaved();}
+}).catch(() => message('本地视频存储不可用，内置参考仍可使用。'));
