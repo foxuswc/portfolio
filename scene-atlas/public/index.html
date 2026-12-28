@@ -38,7 +38,7 @@
     </aside>
     <section class="references">
       <div class="panel-heading"><span class="step-num">02</span><h2>参考图库</h2><span id="result-count" class="result-count"></span></div>
-      <p class="panel-desc">按创作意图排序的原创 AI 场景示意。</p>
+      <div class="library-intro"><p class="panel-desc">按创作意图排序的参考场景与本地视频。</p><button id="import-open" class="outline">＋ 导入视频</button></div>
       <div id="feature"></div>
       <div class="library-heading"><div><span class="eyebrow">REFERENCE LIBRARY</span><h3>探索参考</h3></div><input id="filter" type="search" placeholder="搜索场景、情绪或镜头" aria-label="搜索参考"></div>
       <div id="cards" class="cards"></div>
@@ -57,6 +57,28 @@
   <div id="compare" class="compare-bar" hidden><span id="compare-label"></span><button id="compare-open" class="outline">对比参考</button><button id="compare-clear" class="quiet">清空</button></div>
   <p id="status" role="status" aria-live="polite"></p>
 </main>
+<dialog id="import-dialog">
+  <div class="dialog-head"><div><span class="eyebrow">LOCAL MEDIA</span><h2>导入视频参考</h2></div><button id="import-close" class="quiet" aria-label="关闭">✕</button></div>
+  <p class="panel-desc">视频仅保存在当前浏览器，不会上传服务器。请使用有权使用的素材。</p>
+  <form id="import-form">
+    <label for="media-file">选择视频文件</label><input id="media-file" type="file" accept="video/*" required>
+    <video id="import-video" controls playsinline hidden></video>
+    <div class="form-pair">
+      <label>片段开始（秒）<input id="clip-start" type="number" min="0" step="0.1" value="0" required></label>
+      <label>片段结束（秒）<input id="clip-end" type="number" min="0.1" step="0.1" value="5" required></label>
+    </div>
+    <label for="clip-title">参考名称</label><input id="clip-title" maxlength="40" placeholder="例如：雨夜告别" required>
+    <label for="clip-tags">标签（逗号分隔）</label><input id="clip-tags" maxlength="100" placeholder="悲伤，恋人，近景" required>
+    <label for="clip-desc">表演描述</label><textarea id="clip-desc" rows="2" maxlength="300" placeholder="描述动作、情绪变化或镜头节奏" required></textarea>
+    <label for="clip-camera">镜头景别</label><input id="clip-camera" maxlength="40" placeholder="双人中景" required>
+    <p id="import-status" role="status"></p>
+    <div class="button-row"><button id="import-submit" class="primary" type="submit">保存到参考图库</button></div>
+  </form>
+</dialog>
+<dialog id="preview-dialog">
+  <div class="dialog-head"><h2 id="preview-title">片段预览</h2><button id="preview-close" class="quiet" aria-label="关闭">✕</button></div>
+  <video id="preview-video" controls playsinline></video><p id="preview-range" class="panel-desc"></p>
+</dialog>
 <dialog id="dialog"><div class="dialog-head"><h2>参考对比</h2><button id="close" class="quiet" aria-label="关闭">✕</button></div><div id="compare-body" class="compare-grid"></div></dialog>
 <script type="module" src="/app.js"></script>
 </body></html>
