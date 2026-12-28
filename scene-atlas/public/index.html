@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scene Atlas · 创作参考工作台</title><link rel="stylesheet" href="/style.css"></head>
+<body><header><div class="brand"><span class="mark">◈</span> Scene Atlas <small>创作参考工作台</small></div><span id="mode" class="badge">演示模式</span></header>
+<main><section class="intro"><div class="eyebrow">CREATIVE WORKSPACE / 01</div><h1>从剧本，找到表达的参考。</h1><p>解析创作意图，比较表演参考，将灵感整理成可编辑分镜。</p></section>
+<div class="workspace"><aside class="panel"><div class="step">01 / SCRIPT</div><h2>剧本与意图</h2><label for="script">场景描述</label><textarea id="script" rows="7">女主发现丈夫隐瞒了身份，孩子就在旁边。她很愤怒，却只能保持平静，通过眼神和停顿表现冲突。</textarea><button id="parse" class="primary">解析意图 →</button><div id="fields"></div><button id="search" class="secondary">按当前意图搜索</button></aside>
+<section class="panel results"><div class="step">02 / REFERENCES</div><h2>表演参考</h2><p class="muted">演示素材为原创示意分镜，供流程预览。</p><div id="cards"></div></section>
+<aside class="panel board"><div class="step">03 / STORYBOARD</div><h2>分镜方案</h2><p class="muted">选择参考后生成建议，所有镜头均可编辑。</p><div id="selected"></div><button id="generate" class="primary" disabled>生成分镜建议</button><div id="shots"></div><button id="save" class="secondary" disabled>保存到此浏览器</button><button id="export" class="secondary" disabled>导出方案</button><p id="status" role="status" class="muted"></p></aside></div></main>
+<script type="module" src="/app.js"></script></body></html>
