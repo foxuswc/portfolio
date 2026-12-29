@@ -1,18 +1,26 @@
 # Scene Atlas · 创作参考工作台
-面向短剧创作者的剧本意图、参考筛选与可编辑分镜演示。
 
-## 运行
-Node.js 20+
-```bash
-npm start
-```
-访问 http://localhost:3000 。无需安装依赖。
+面向短剧创作者的剧本意图、参考图库和分镜编辑工作台。Node.js 20+ 运行 `npm start`，测试运行 `npm test`。
 
-## 演示范围
-内置六条原创文字与 SVG 示意参考，支持意图解析、筛选排序、示意预览、分镜编辑、本地保存与 JSON 导出。默认采用本地规则解析和模板建议，示意图不是真实影视片段，也未接入视频语义检索。数据保存在浏览器本地。
+## 本地与部署
 
-## 可选 AI
-在服务端设置 OPENAI_API_KEY 可启用剧本解析与分镜建议的模型调用。可选 OPENAI_MODEL，默认 gpt-4o-mini。密钥只存服务端环境变量。请求会发送剧本文本和所选参考描述给 OpenAI。失败时使用本地规则。
+Render 使用 Node Web Service，构建命令 `npm install`，启动命令 `npm start`，健康检查 `/healthz`。应用读取 Render 的 PORT。
 
-## Render
-创建 Node Web Service，构建命令 `npm install`，启动命令 `npm start`，健康检查路径 `/healthz`。服务使用 Render 注入的 PORT。可选在环境变量中设置密钥。
+不配置密钥时，剧本解析、参考匹配和分镜建议使用本地规则。内置图片为原创 AI 场景示意。用户导入的视频及分镜保存在浏览器 IndexedDB 或 localStorage，清除浏览器数据可能导致丢失。分镜支持 JSON 导入导出，视频文件本身不随 JSON 导出。
+
+## 可选视觉分析
+
+管理员在 Render 的 Environment 中设置：
+
+- `OPENAI_API_KEY`：OpenAI Platform API 密钥，仅服务端使用。
+- `AI_ACCESS_TOKEN`：自行生成的至少 16 字符随机访问令牌，用于限制付费接口访问。
+- `OPENAI_VISION_MODEL`：可选，默认 gpt-4o-mini，需支持图像输入。
+- `OPENAI_MODEL`：可选，文本模型，默认 gpt-4o-mini。
+
+配置后部署。用户在导入视频时选择起止时间，点击 AI 分析并授权，输入工作台访问令牌。已保存的本地视频也可从精选参考中分析。浏览器从片段抽取 4 帧，经服务端发送至 OpenAI，结果需人工核对后应用。令牌仅保留在页面内存。不会上传完整视频或音轨，抽帧不能识别完整动作、语音或精确镜头运动。
+
+接口限制帧数、大小、并发及每小时调用次数。限制为单实例内存计数，生产使用应增加持久化配额、身份认证及审计。API 调用可能产生费用。
+
+## 参考
+
+OpenAI 图像输入文档 https://developers.openai.com/api/docs/guides/images-vision
