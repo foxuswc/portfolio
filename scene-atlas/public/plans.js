@@ -10,7 +10,7 @@ export function normalizePlan(raw) {
     version:1, title:text(raw.title,80) || '未命名分镜', script:text(raw.script,6000), intent,
     referenceId: typeof raw.referenceId === 'string' || Number.isInteger(raw.referenceId) ? raw.referenceId : null,
     reference:ref ? {title:text(ref.title,80),camera:text(ref.camera,80),start:Number.isFinite(ref.start)?ref.start:null,end:Number.isFinite(ref.end)?ref.end:null} : null,
-    shots:raw.shots.map(s => ({action:text(s?.action,2000),camera:text(s?.camera,200),reason:text(s?.reason,2000)}))
+    shots:raw.shots.map(s => ({action:text(s?.action,2000),camera:text(s?.camera,200),reason:text(s?.reason,2000),duration:shotDuration(s?.duration)}))
   };
 }
 export function moveShot(shots,index,offset) {
@@ -26,4 +26,13 @@ export function localShots(script,intent,ref) {
     {action:ref.desc,camera:ref.camera,reason:'借鉴「' + ref.title + '」的表演节奏，结合' + (intent.emotion || '场景情绪') + '调整。'},
     {action:'呈现对方反应，保留适当停顿。',camera:'反应近景',reason:'承接' + (intent.performance || '表演动作') + '，检查情绪衔接。'}
   ];
+}
+
+export function shotDuration(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0.5 && n <= 600 ? Math.round(n*10)/10 : 5;
+}
+export function shotTimeline(shots) {
+  let end=0;
+  return shots.map(s => {const start=end;end=Math.round((end+shotDuration(s.duration))*10)/10;return {start,end};});
 }
