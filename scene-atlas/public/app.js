@@ -1,3 +1,4 @@
+import {DRAFT_KEY,PLANS_KEY,normalizePlan,moveShot,localShots} from './plans.js';
 import {rankReferences} from './search.js';
 import {listClips,putClip,deleteClip,timeLabel,captureFrame} from './media.js';
 import {stills} from './stills.js';
@@ -11,6 +12,7 @@ const refs = [
   {id:5,title:'长辈的担忧',tags:['亲子','担忧','动作'],desc:'长辈欲言又止，手指轻敲桌面，最终放缓语速询问。',camera:'手部特写转中景'}
 ];
 const fields = {relationship:'人物关系',emotion:'情绪变化',performance:'表演要求',constraint:'场景限制',camera:'镜头建议'};
+let currentPlanId = null, draftTimer;
 let ai = false, featured = 0, shots = [], selected = null, compare = [], favorites = [], page = 'workspace';
 function node(tag, text, cls) {
   const el = document.createElement(tag);
@@ -50,6 +52,7 @@ function showFields(data) {
     const l = node('label', label), input = node('input');
     input.id = 'f-' + key; l.htmlFor = input.id;
     input.value = typeof data[key] === 'string' ? data[key] : '';
+    input.oninput = queueDraft;
     $('fields').append(l,input);
   }
 }
@@ -174,47 +177,99 @@ function refreshSearch() {
   renderFeature(); renderCards();
 }
 async function generate(r) {
-  $('generate')?.setAttribute('disabled','');
+  if (shots.length && !confirm('生成新分镜会替换当前编辑中的草稿。已保存方案仍会保留。继续吗？')) return;
   selected = r;
   const data = await assist('suggest',r.desc + ' ' + r.camera);
   const valid = Array.isArray(data?.shots) && data.shots.length;
-  shots = valid ? data.shots.slice(0,6).map(s => ({action:String(s.action || ''),camera:String(s.camera || ''),reason:String(s.reason || '')})) : [
-    {action:'建立场景，呈现人物之间的距离与当前状态。',camera:'双人中景',reason:'为「' + r.title + '」的表达方式铺垫。'},
-    {action:r.desc,camera:r.camera,reason:'借鉴参考中的表演节奏，按当前剧本调整动作。'},
-    {action:'呈现另一人物的反应，留出短暂停顿。',camera:'反应近景',reason:'用反应镜头承接情绪变化。'}
-  ];
-  updateCounts(); navigate('board'); message('分镜已生成，可以逐镜头编辑。');
+  shots = valid ? data.shots.slice(0,6).map(s => ({action:String(s.action || ''),camera:String(s.camera || ''),reason:String(s.reason || '')}))
+    : localShots($('script').value,currentFields(),r);
+  currentPlanId = null;
+  $('plan-name').value = (r.title + ' · 分镜').slice(0,80);
+  updateCounts(); persistDraft(); navigate('board'); message('分镜已生成，可以逐镜头编辑。');
 }
 function renderBoard() {
   const body = $('board-body'); body.replaceChildren();
   if (!shots.length) {
-    body.append(node('p','尚未生成分镜。请先在工作台选择参考。','empty'),button('返回工作台','outline',() => navigate('workspace')));
+    body.append(node('p','尚未添加镜头。可从参考生成，或手动创建。','empty'),
+      button('添加空白镜头','outline',() => {shots.push({action:'',camera:'',reason:''}); updateCounts(); persistDraft(); renderBoard();}),
+      button('返回工作台','outline',() => navigate('workspace')));
   } else {
-    if (selected) body.append(node('p','参考来源 · ' + selected.title,'panel-desc'));
+    if (selected) {
+      body.append(node('p','参考来源 · ' + selected.title,'panel-desc'));
+      if (selected.local) body.append(button('播放来源片段','outline',() => previewClip(selected)));
+    }
     shots.forEach((s,i) => {
-      const box = node('div',null,'shot'); box.append(node('strong','镜头 ' + String(i+1).padStart(2,'0')));
+      const box = node('div',null,'shot'), head = node('div',null,'shot-head'), tools = node('div',null,'shot-tools');
+      head.append(node('strong','镜头 ' + String(i+1).padStart(2,'0')),tools); box.append(head);
+      const move = offset => {if (moveShot(shots,i,offset)) {persistDraft(); renderBoard();}};
+      const up = button('上移','outline',() => move(-1)); up.disabled = i === 0;
+      const down = button('下移','outline',() => move(1)); down.disabled = i === shots.length-1;
+      tools.append(up,down,button('复制','outline',() => {if (shots.length >= 100) return; shots.splice(i+1,0,{...s}); updateCounts(); persistDraft(); renderBoard();}),
+        button('删除','outline danger',() => {if (!confirm('删除此镜头？')) return; shots.splice(i,1); updateCounts(); persistDraft(); renderBoard();}));
       for (const [key,label] of Object.entries({action:'表演动作',camera:'景别与镜头',reason:'参考依据'})) {
         const l = node('label',label), a = node('textarea'); a.rows = 2; a.value = s[key];
-        a.oninput = () => s[key] = a.value; l.append(a); box.append(l);
+        a.oninput = () => {s[key] = a.value; queueDraft();}; l.append(a); box.append(l);
       }
       body.append(box);
     });
-    body.append(button('添加镜头 +','outline',() => { shots.push({action:'',camera:'',reason:''}); updateCounts(); renderBoard(); }));
+    body.append(button('添加镜头 +','outline',() => { if (shots.length >= 100) return; shots.push({action:'',camera:'',reason:''}); updateCounts(); persistDraft(); renderBoard(); }));
   }
   $('save').disabled = $('export').disabled = !shots.length;
 }
-function payload() { return {script:$('script').value,intent:currentFields(),referenceId:selected?.id,shots}; }
+function payload() {
+  return {version:1,title:$('plan-name').value.trim() || '未命名分镜',script:$('script').value,intent:currentFields(),
+    referenceId:selected?.id ?? null,reference:selected ? {title:selected.title,camera:selected.camera,start:selected.start,end:selected.end} : null,shots};
+}
+function persistDraft() {
+  clearTimeout(draftTimer);
+  writeStorage(DRAFT_KEY,{...payload(),planId:currentPlanId});
+}
+function queueDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(persistDraft,400); }
+function readPlans() {
+  const list = readStorage(PLANS_KEY,[]);
+  if (Array.isArray(list) && list.length) return list;
+  const legacy = readStorage('sa-plan',null);
+  if (legacy?.shots?.length && !readStorage('sa-plans-migrated',false)) {
+    try {
+      const migrated = {...normalizePlan(legacy),id:crypto.randomUUID(),title:'原有分镜方案',updatedAt:new Date().toISOString()};
+      if (writeStorage(PLANS_KEY,[migrated])) {writeStorage('sa-plans-migrated',true); return [migrated];}
+    } catch { /* Invalid legacy data remains untouched. */ }
+  }
+  return Array.isArray(list) ? list : [];
+}
+function applyPlan(raw,planId = null) {
+  const plan = normalizePlan(raw);
+  $('script').value = plan.script; $('plan-name').value = plan.title; showFields(plan.intent);
+  selected = refs.find(r => r.id === plan.referenceId) || plan.reference;
+  shots = plan.shots; currentPlanId = planId;
+  updateCounts(); refreshSearch(); persistDraft(); navigate('board');
+}
+function savePlan() {
+  const list = readPlans(), id = currentPlanId || crypto.randomUUID();
+  const entry = {...payload(),id,updatedAt:new Date().toISOString()};
+  const index = list.findIndex(p => p.id === id);
+  if (index < 0) list.unshift(entry); else list[index] = entry;
+  if (writeStorage(PLANS_KEY,list)) {currentPlanId = id; persistDraft(); message('方案已保存到收藏夹。');}
+}
 function renderSaved() {
   const list = favorites.map(id => refs.find(r => r.id === id)).filter(Boolean);
   $('saved-cards').replaceChildren(...list.map(r => cardFor(r,true)));
   if (!list.length) $('saved-cards').append(node('p','还没有收藏参考，可在参考图库点击星标。','empty'));
-  const plan = readStorage('sa-plan',null), area = $('saved-plan'); area.replaceChildren();
-  if (plan?.shots?.length) {
-    area.append(node('h3','本机保存的方案','panel-desc'),button('恢复分镜方案','outline',() => {
-      $('script').value = plan.script || ''; showFields(plan.intent || {});
-      selected = refs.find(r => r.id === plan.referenceId) || null;
-      shots = plan.shots; updateCounts(); navigate('board');
-    }));
+  const area = $('saved-plan'); area.replaceChildren();
+  const plans = readPlans();
+  if (!plans.length) area.append(node('p','还没有保存的分镜方案。','empty'));
+  for (const p of plans) {
+    const row = node('div',null,'plan-item'), info = node('div'), actions = node('div',null,'button-row');
+    info.append(node('strong',p.title || '未命名分镜'),node('small',' · ' + (p.shots?.length || 0) + ' 个镜头'));
+    actions.append(button('打开','outline',() => {try {applyPlan(p,p.id);} catch {message('方案格式不正确。');}}),
+      button('删除','quiet danger',() => {
+        if (!confirm('删除已保存的方案？')) return;
+        if (writeStorage(PLANS_KEY,readPlans().filter(x => x.id !== p.id))) {
+          if (currentPlanId === p.id) {currentPlanId = null; persistDraft();}
+          renderSaved();
+        }
+      }));
+    row.append(info,actions); area.append(row);
   }
 }
 $('parse').onclick = parse;
@@ -222,7 +277,21 @@ $('search').onclick = () => {refreshSearch(); message('参考排序已更新。'
 $('filter').oninput = renderCards;
 document.querySelectorAll('.nav').forEach(b => b.onclick = () => navigate(b.dataset.page));
 document.querySelector('.back').onclick = () => navigate('workspace');
-$('save').onclick = () => { if (writeStorage('sa-plan',payload())) message('方案已保存到此浏览器，可在收藏夹恢复。'); };
+$('save').onclick = savePlan;
+$('plan-name').oninput = queueDraft;
+$('script').oninput = queueDraft;
+$('plan-import-open').onclick = () => $('plan-file').click();
+$('plan-file').onchange = async () => {
+  const file = $('plan-file').files[0]; $('plan-file').value = '';
+  if (!file) return;
+  try {
+    if (file.size > 1024*1024) throw Error('文件过大');
+    const plan = normalizePlan(JSON.parse(await file.text()));
+    if (shots.length && !confirm('导入将替换当前草稿。继续吗？')) return;
+    applyPlan(plan); message('方案已导入，可编辑并保存。');
+  } catch { message('无法导入，请选择有效的 Scene Atlas JSON 方案。'); }
+};
+window.addEventListener('pagehide',() => {if (draftTimer) persistDraft();});
 $('export').onclick = () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload(),null,2)],{type:'application/json'}));
   const a = node('a'); a.href = url; a.download = 'scene-atlas-plan.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
@@ -311,4 +380,15 @@ $('import-form').onsubmit = async event => {
 listClips().then(list => {
   for (const c of list) addLocalClip(c);
   if (list.length) {renderCards(); if (page === 'saved') renderSaved();}
-}).catch(() => message('本地视频存储不可用，内置参考仍可使用。'));
+}).catch(() => message('本地视频存储不可用，内置参考仍可使用。')).finally(() => {
+  const draft = readStorage(DRAFT_KEY,null);
+  if (draft) {
+    try {
+      const p = normalizePlan(draft);
+      $('script').value = p.script; $('plan-name').value = p.title; showFields(p.intent);
+      selected = refs.find(r => r.id === p.referenceId) || p.reference;
+      shots = p.shots; currentPlanId = typeof draft.planId === 'string' ? draft.planId : null;
+      updateCounts(); refreshSearch();
+    } catch { /* Leave an invalid draft untouched. */ }
+  }
+});
