@@ -40,7 +40,7 @@
       <div class="panel-heading"><span class="step-num">02</span><h2>参考图库</h2><span id="result-count" class="result-count"></span></div>
       <div class="library-intro"><p class="panel-desc">按创作意图排序的参考场景与本地视频。</p><button id="import-open" class="outline">＋ 导入视频</button></div>
       <div id="feature"></div>
-      <div class="library-heading"><div><span class="eyebrow">REFERENCE LIBRARY</span><h3>探索参考</h3></div><input id="filter" type="search" placeholder="搜索场景、情绪或镜头" aria-label="搜索参考"></div>
+      <div class="library-heading"><div><span class="eyebrow">REFERENCE LIBRARY</span><h3>探索参考</h3></div><div class="filter-tools"><select id="source-filter" aria-label="参考来源"><option value="all">全部来源</option><option value="local">本地视频</option><option value="builtin">内置示意</option><option value="favorite">已收藏</option></select><input id="filter" type="search" placeholder="搜索场景、情绪或镜头" aria-label="搜索参考"></div></div>
       <div id="cards" class="cards"></div>
     </section>
   </div>
@@ -79,6 +79,22 @@
     <p id="vision-hint" class="panel-desc">从所选片段抽取 4 帧，分析可见动作与景别。</p>
     <p id="import-status" role="status"></p>
     <div class="button-row"><button id="import-submit" class="primary" type="submit">保存到参考图库</button></div>
+  </form>
+</dialog>
+<dialog id="edit-dialog">
+  <div class="dialog-head"><div><span class="eyebrow">REFERENCE DETAILS</span><h2>编辑视频参考</h2></div><button id="edit-close" class="quiet" aria-label="关闭">✕</button></div>
+  <form id="edit-form" class="edit-form">
+    <video id="edit-video" controls playsinline></video>
+    <div class="form-pair">
+      <label>片段开始（秒）<input id="edit-start" type="number" min="0" step="0.1" required></label>
+      <label>片段结束（秒）<input id="edit-end" type="number" min="0.1" step="0.1" required></label>
+    </div>
+    <label>参考名称<input id="edit-title" maxlength="40" required></label>
+    <label>标签（逗号分隔）<input id="edit-tags" maxlength="100" required></label>
+    <label>表演描述<textarea id="edit-desc" maxlength="300" rows="3" required></textarea></label>
+    <label>镜头景别<input id="edit-camera" maxlength="40" required></label>
+    <p id="edit-status" role="status"></p>
+    <button class="primary" type="submit" id="edit-save">保存修改</button>
   </form>
 </dialog>
 <dialog id="ai-dialog">
