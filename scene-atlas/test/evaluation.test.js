@@ -22,3 +22,14 @@ test('summary does not count unrecorded adoption or time',()=>{
     {intent:{},relevant:[0],adopted:null,seconds:null}],refs);
   assert.equal(s.count,2);assert.equal(s.adoption,1);assert.equal(s.decisions,1);assert.equal(s.seconds,12);
 });
+
+import {exportEvaluation,importEvaluation} from '../public/evaluation.js';
+test('evaluation sets round trip and reject duplicate or malformed records',()=>{
+  const c={id:'a',name:'测试',description:'克制',intent:{emotion:'克制'},relevant:[0,'local-1'],adopted:true,seconds:12};
+  const restored=importEvaluation(exportEvaluation([c]));
+  assert.equal(restored[0].intent.emotion,'克制');
+  assert.deepEqual(restored[0].relevant,c.relevant);
+  assert.throws(()=>importEvaluation(exportEvaluation([c,c])));
+  assert.throws(()=>importEvaluation({version:2,cases:[]}));
+  assert.throws(()=>importEvaluation(exportEvaluation([{...c,relevant:[null]}])));
+});
