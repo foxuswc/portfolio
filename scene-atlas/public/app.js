@@ -1,3 +1,4 @@
+import {sampleFrames} from './frames.js';
 import {DRAFT_KEY,PLANS_KEY,normalizePlan,moveShot,localShots} from './plans.js';
 import {rankReferences} from './search.js';
 import {listClips,putClip,deleteClip,timeLabel,captureFrame} from './media.js';
@@ -12,7 +13,8 @@ const refs = [
   {id:5,title:'长辈的担忧',tags:['亲子','担忧','动作'],desc:'长辈欲言又止，手指轻敲桌面，最终放缓语速询问。',camera:'手部特写转中景'}
 ];
 const fields = {relationship:'人物关系',emotion:'情绪变化',performance:'表演要求',constraint:'场景限制',camera:'镜头建议'};
-let currentPlanId = null, draftTimer;
+let currentPlanId = null, draftTimer, aiToken = '', textConsent = false;
+let vision = false;
 let ai = false, featured = 0, shots = [], selected = null, compare = [], favorites = [], page = 'workspace';
 function node(tag, text, cls) {
   const el = document.createElement(tag);
@@ -61,8 +63,11 @@ function currentFields() {
 }
 async function assist(task, reference = '') {
   if (!ai) return null;
+  const token = textConsent && aiToken ? aiToken : await authorizeAI('text');
+  if (!token) return null;
+  textConsent = true;
   try {
-    const r = await fetch('/api/assist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task,script:$('script').value,reference})});
+    const r = await fetch('/api/assist',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer ' + token},body:JSON.stringify({task,script:$('script').value,reference})});
     if (!r.ok) throw Error();
     return await r.json();
   } catch { message('AI 服务暂不可用，已使用本地规则。'); return null; }
@@ -113,7 +118,14 @@ function renderFeature() {
   const actions = node('div',null,'feature-actions');
   actions.append(button(compare.includes(r.id) ? '移出对比' : '加入对比','outline',() => {toggleCompare(r.id); renderFeature();}),
     button('生成分镜 ↗','primary',() => generate(r)));
-  if (r.local) actions.prepend(button('播放片段','outline',() => previewClip(r)));
+  if (r.local) {
+    actions.prepend(button('播放片段','outline',() => previewClip(r)));
+    if (vision) actions.prepend(button('AI 分析','outline',() => analyzeClip(r.url,r.start,r.end,async result => {
+      const updated = {...r,title:result.title || r.title,tags:result.tags,desc:result.description,camera:result.camera || r.camera};
+      const {url,local,...record} = updated;
+      await putClip(record); Object.assign(r,updated); renderFeature(); renderCards(); message('分析结果已保存。');
+    })));
+  }
   content.append(copy,actions); wrap.append(top,content); $('feature').replaceChildren(wrap);
 }
 function cardFor(r, inSaved = false) {
@@ -309,7 +321,9 @@ $('compare-open').onclick = () => {
 };
 $('close').onclick = () => $('dialog').close();
 showFields(localParse($('script').value)); refreshSearch(); updateCounts(); updateCompare();
-fetch('/api/config').then(r => r.json()).then(c => {ai = !!c.ai; $('mode').textContent = ai ? 'AI 已连接' : '本地演示';}).catch(() => {});
+fetch('/api/config').then(r => r.json()).then(c => {ai = !!c.ai; vision = !!c.vision; $('mode').textContent = ai ? 'AI 已配置' : '本地演示';
+  $('analyze-import').disabled = !vision;
+  $('vision-hint').textContent = vision ? '抽取 4 帧发送至 OpenAI，分析前需授权。' : 'AI 未配置。管理员需在 Render 设置 OPENAI_API_KEY 和 AI_ACCESS_TOKEN。';}).catch(() => {});
 
 // Video files stay on this device. IndexedDB stores the original file and a frame thumbnail.
 let importUrl = null, importFile = null, duration = 0;
@@ -392,3 +406,74 @@ listClips().then(list => {
     } catch { /* Leave an invalid draft untouched. */ }
   }
 });
+
+let authResolve = null;
+function authorizeAI(kind) {
+  return new Promise(resolve => {
+    authResolve = resolve;
+    $('ai-title').textContent = kind === 'video' ? '授权视频画面分析' : '授权文本分析';
+    $('ai-disclosure').textContent = kind === 'video'
+      ? '将从所选片段抽取 4 张画面，经本工作台服务器发送至 OpenAI 视觉模型。原视频和音轨不会发送。请确认拥有素材使用权。'
+      : '将剧本文本和参考描述经本工作台服务器发送至 OpenAI 模型。';
+    $('ai-token').value = aiToken;
+    $('ai-token').required = !aiToken;
+    $('ai-consent').checked = false;
+    $('ai-form').hidden = false; $('ai-result').replaceChildren(); $('ai-status').textContent = '';
+    $('ai-dialog').showModal();
+  });
+}
+$('ai-form').onsubmit = e => {
+  e.preventDefault();
+  const token = $('ai-token').value.trim();
+  if (token.length < 16 || !$('ai-consent').checked) return;
+  aiToken = token; const resolve = authResolve; authResolve = null;
+  $('ai-dialog').close(); resolve?.(token);
+};
+$('ai-close').onclick = () => $('ai-dialog').close();
+$('ai-dialog').addEventListener('close',() => {
+  if (authResolve) {const resolve=authResolve;authResolve=null;resolve(null);}
+  $('ai-token').value = ''; $('ai-result').replaceChildren();
+});
+async function analyzeClip(url,start,end,apply) {
+  if (!vision) {message('服务端尚未配置视觉模型。');return;}
+  const token = await authorizeAI('video');
+  if (!token) return;
+  $('ai-title').textContent = '画面分析结果';
+  $('ai-disclosure').textContent = '基于抽样静帧的视觉分析，无法判断音轨或完整动作。';
+  $('ai-form').hidden = true; $('ai-result').replaceChildren();
+  $('ai-status').textContent = '正在抽帧与分析…';
+  $('ai-dialog').showModal();
+  try {
+    const frames = await sampleFrames(url,start,end);
+    const response = await fetch('/api/vision',{method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer ' + token},
+      body:JSON.stringify({consent:true,frames})});
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 401) aiToken = '';
+      throw Error(result.error || '分析失败');
+    }
+    if (!$('ai-dialog').open) return;
+    $('ai-status').textContent = '请核对结果后再应用。';
+    const area = $('ai-result');
+    area.append(node('h3',result.title || '场景参考'),node('p',result.description),node('p','标签 · ' + result.tags.join(' / ')),
+      node('p','景别 · ' + result.camera));
+    for (const o of result.observations || []) area.append(node('div',timeLabel(o.time) + ' · ' + o.description,'shot'));
+    if (result.uncertainty) area.append(node('p','局限 · ' + result.uncertainty));
+    area.append(button('应用到参考','primary',async () => {
+      try {await apply(result); $('ai-dialog').close();} catch {$('ai-status').textContent='保存失败，请检查本地存储。';}
+    }));
+  } catch(e) {if ($('ai-dialog').open) $('ai-status').textContent = e.message || '分析失败，请重试。';}
+}
+$('analyze-import').onclick = () => {
+  const start = Number($('clip-start').value), end = Number($('clip-end').value);
+  if (!importUrl || !duration || start < 0 || end <= start || end > duration) {
+    importMessage('请先选择视频并设置有效的片段范围。'); return;
+  }
+  analyzeClip(importUrl,start,end,result => {
+    if (result.title) $('clip-title').value=result.title;
+    $('clip-tags').value=result.tags.join('，'); $('clip-desc').value=result.description;
+    $('clip-camera').value=result.camera || '';
+    importMessage('已填入分析结果，请核对后保存。');
+  });
+};
