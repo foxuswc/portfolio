@@ -75,9 +75,21 @@
     <label for="clip-tags">标签（逗号分隔）</label><input id="clip-tags" maxlength="100" placeholder="悲伤，恋人，近景" required>
     <label for="clip-desc">表演描述</label><textarea id="clip-desc" rows="2" maxlength="300" placeholder="描述动作、情绪变化或镜头节奏" required></textarea>
     <label for="clip-camera">镜头景别</label><input id="clip-camera" maxlength="40" placeholder="双人中景" required>
+    <button id="analyze-import" class="outline" type="button" disabled>AI 分析片段画面</button>
+    <p id="vision-hint" class="panel-desc">从所选片段抽取 4 帧，分析可见动作与景别。</p>
     <p id="import-status" role="status"></p>
     <div class="button-row"><button id="import-submit" class="primary" type="submit">保存到参考图库</button></div>
   </form>
+</dialog>
+<dialog id="ai-dialog">
+  <div class="dialog-head"><div><span class="eyebrow">AI ANALYSIS</span><h2 id="ai-title">授权 AI 分析</h2></div><button id="ai-close" class="quiet" aria-label="关闭">✕</button></div>
+  <p id="ai-disclosure" class="panel-desc"></p>
+  <form id="ai-form">
+    <label for="ai-token">工作台访问令牌</label><input id="ai-token" type="password" autocomplete="off" minlength="16" placeholder="输入管理员配置的访问令牌">
+    <label class="consent"><input id="ai-consent" type="checkbox" required> 我同意发送上述内容并调用模型，可能产生 API 费用。</label>
+    <button class="primary" type="submit" id="ai-confirm">同意并分析</button>
+  </form>
+  <p id="ai-status" role="status"></p><div id="ai-result"></div>
 </dialog>
 <dialog id="preview-dialog">
   <div class="dialog-head"><h2 id="preview-title">片段预览</h2><button id="preview-close" class="quiet" aria-label="关闭">✕</button></div>
