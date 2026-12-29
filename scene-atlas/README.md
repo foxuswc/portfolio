@@ -24,3 +24,7 @@ Render 使用 Node Web Service，构建命令 `npm install`，启动命令 `npm 
 ## 参考
 
 OpenAI 图像输入文档 https://developers.openai.com/api/docs/guides/images-vision
+
+## 素材与时间轴
+
+参考图库可按来源和收藏状态筛选。本地视频参考支持编辑名称、标签、描述、景别和片段起止时间，保存时更新缩略图。分镜支持逐镜头设置时长，自动计算累计时间，时长随 JSON 方案导出。
