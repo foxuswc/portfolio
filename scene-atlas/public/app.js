@@ -1,4 +1,4 @@
-import {evaluateCase,summarizeCases} from './evaluation.js';
+import {evaluateCase,summarizeCases,exportEvaluation,importEvaluation} from './evaluation.js';
 import {sampleFrames} from './frames.js';
 import {DRAFT_KEY,PLANS_KEY,normalizePlan,moveShot,localShots,shotDuration,shotTimeline} from './plans.js';
 import {rankReferences} from './search.js';
@@ -605,4 +605,28 @@ $('eval-form').onsubmit=e=>{
   if (writeStorage(EVAL_KEY,[record,...evaluationCases()])) {
     $('eval-form').reset();evalIntentSnapshot=null;renderEvaluation();$('eval-status').textContent='测试案例已保存。';
   }
+};
+
+$('eval-export').onclick=()=>{
+  const blob=new Blob([JSON.stringify(exportEvaluation(evaluationCases()),null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob), a=document.createElement('a');
+  a.href=url;a.download='scene-atlas-evaluation.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$('eval-import').onclick=()=>$('eval-file').click();
+$('eval-file').onchange=async()=>{
+  const file=$('eval-file').files[0], status=$('eval-transfer-status');
+  if (!file) return;
+  try {
+    if (file.size>5*1024*1024) throw Error('文件不能超过 5 MB');
+    const incoming=importEvaluation(JSON.parse(await file.text()));
+    const existing=evaluationCases(), known=new Set(existing.map(c=>c.id));
+    const added=incoming.filter(c=>!known.has(c.id));
+    if (!writeStorage(EVAL_KEY,[...added,...existing])) throw Error('浏览器存储失败');
+    renderEvaluation();
+    const missing=new Set(added.flatMap(c=>c.relevant).filter(id=>!refs.some(r=>r.id===id)));
+    status.textContent='已导入 '+added.length+' 条，跳过 '+(incoming.length-added.length)+' 条重复案例。'+
+      (missing.size?' 有 '+missing.size+' 条参考在当前图库中不存在，相关指标将忽略它们。':'');
+  } catch (e) {status.textContent='导入失败。'+(e.message||'请检查文件。');}
+  finally {$('eval-file').value='';}
 };
