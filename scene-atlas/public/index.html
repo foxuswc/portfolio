@@ -46,13 +46,17 @@
   </div>
   <section id="board" class="alternate" hidden>
     <div class="panel-heading"><span class="step-num">03</span><h2>可编辑分镜</h2></div>
+    <div class="plan-title"><label for="plan-name">方案名称</label><input id="plan-name" maxlength="80" value="短剧分镜方案"></div>
+    <p class="panel-desc">修改会自动保存为本机草稿。使用下方按钮将方案加入收藏夹。</p>
     <div id="board-body"></div>
     <div class="button-row"><button id="save" class="primary">保存方案</button><button id="export" class="outline">导出 JSON</button><button class="outline back">返回工作台</button></div>
   </section>
   <section id="saved" class="alternate" hidden>
     <div class="panel-heading"><span class="step-num">★</span><h2>已收藏参考</h2></div>
     <div id="saved-cards" class="cards"></div>
-    <div id="saved-plan"></div>
+    <div class="plan-library"><div class="library-heading"><div><span class="eyebrow">STORYBOARD PROJECTS</span><h3>已保存方案</h3></div>
+      <button id="plan-import-open" class="outline">导入 JSON</button><input id="plan-file" type="file" accept=".json,application/json" hidden></div>
+      <div id="saved-plan"></div></div>
   </section>
   <div id="compare" class="compare-bar" hidden><span id="compare-label"></span><button id="compare-open" class="outline">对比参考</button><button id="compare-clear" class="quiet">清空</button></div>
   <p id="status" role="status" aria-live="polite"></p>
