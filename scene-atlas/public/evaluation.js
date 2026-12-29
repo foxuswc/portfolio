@@ -33,3 +33,27 @@ export function summarizeCases(cases,refs,k=3) {
     adoption:decisions.length ? decisions.filter(c=>c.adopted).length/decisions.length : null,
     decisions:decisions.length,seconds:times.length ? times.reduce((a,b)=>a+b,0)/times.length : null};
 }
+
+export function exportEvaluation(cases) {
+  return {format:'scene-atlas-evaluation',version:1,cases};
+}
+export function importEvaluation(data) {
+  if (!data || data.format!=='scene-atlas-evaluation' || data.version!==1 ||
+      !Array.isArray(data.cases) || data.cases.length>1000) throw Error('评估文件格式不正确');
+  const ids=new Set();
+  return data.cases.map(c=>{
+    if (!c || typeof c.id!=='string' || !c.id || c.id.length>100 || ids.has(c.id) ||
+        typeof c.name!=='string' || !c.name.trim() || c.name.length>80 ||
+        typeof c.description!=='string' || c.description.length>1000 ||
+        !c.intent || typeof c.intent!=='object' || Array.isArray(c.intent) ||
+        !Array.isArray(c.relevant) || !c.relevant.length || c.relevant.length>500 ||
+        c.relevant.some(id=>!(typeof id==='string' && id.length<=100) && !(Number.isInteger(id) && id>=0)))
+      throw Error('案例数据不完整或编号重复');
+    ids.add(c.id);
+    const intent=Object.fromEntries(['relationship','emotion','performance','constraint','camera']
+      .map(k=>[k,typeof c.intent[k]==='string'?c.intent[k].slice(0,1000):'']));
+    return {id:c.id,name:c.name,description:c.description,intent,relevant:[...new Set(c.relevant)],
+      adopted:typeof c.adopted==='boolean'?c.adopted:null,
+      seconds:Number.isFinite(c.seconds)&&c.seconds>0&&c.seconds<=86400?c.seconds:null};
+  });
+}
