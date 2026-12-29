@@ -62,6 +62,12 @@
   <section id="evaluation" class="alternate" hidden>
   <div class="panel-heading"><span class="step-num">04</span><h2>检索效果评估</h2></div>
   <p class="panel-desc">用人工标注的相关参考比较关键词与意图匹配。数据仅保存在当前浏览器。</p>
+  <div class="button-row eval-transfer">
+    <button id="eval-export" class="outline" type="button">导出测试集 JSON</button>
+    <button id="eval-import" class="outline" type="button">导入测试集</button>
+    <input id="eval-file" type="file" accept=".json,application/json" hidden>
+  </div>
+  <p id="eval-transfer-status" role="status" aria-live="polite"></p>
   <div id="eval-summary" class="eval-summary"></div>
   <form id="eval-form" class="eval-form">
     <h3>添加测试案例</h3>
