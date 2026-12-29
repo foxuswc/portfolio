@@ -1,14 +1,40 @@
+import {authorized,analyzeFrames,validateFrames} from './vision.js';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 const root=path.join(path.dirname(fileURLToPath(import.meta.url)),'public');
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml'};
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.webp':'image/webp'};
+const aiReady = () => !!process.env.OPENAI_API_KEY && (process.env.AI_ACCESS_TOKEN?.length || 0) >= 16;
+let windowStart = Date.now(), calls = 0, busy = false;
+function json(res,status,data) {res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
+function permitted(req,res) {
+  if (!aiReady()) {json(res,503,{error:'服务端尚未配置 AI 密钥和访问令牌'}); return false;}
+  if (!authorized(req.headers.authorization,process.env.AI_ACCESS_TOKEN)) {json(res,401,{error:'访问令牌无效'}); return false;}
+  if (Date.now()-windowStart > 3600000) {windowStart=Date.now();calls=0;}
+  if (calls >= 30 || busy) {json(res,429,{error:'请求已达限额或服务正忙，请稍后重试'}); return false;}
+  return true;
+}
 http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');
  if(url.pathname==='/healthz'){res.writeHead(200);return res.end('ok')}
+ if(url.pathname==='/api/vision' && req.method==='POST') {
+  if (!permitted(req,res)) return;
+  if (Number(req.headers['content-length'] || 0) > 1600000) return json(res,413,{error:'请求过大'});
+  let input;
+  try {
+    let body=''; for await (const chunk of req) {body+=chunk; if (body.length>1600000) throw Error();}
+    input=JSON.parse(body); validateFrames(input.frames);
+    if (input.consent !== true) throw Error();
+  } catch {return json(res,400,{error:'帧数据或授权无效'});}
+  busy=true; calls++;
+  try {return json(res,200,await analyzeFrames(input,{key:process.env.OPENAI_API_KEY,model:process.env.OPENAI_VISION_MODEL || 'gpt-4o-mini'}));}
+  catch {return json(res,502,{error:'视觉模型调用失败，请检查模型权限、余额或稍后重试'});}
+  finally {busy=false;}
+ }
  if(url.pathname==='/api/assist' && req.method==='POST'){
-  if(!process.env.OPENAI_API_KEY){res.writeHead(503,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'AI 未配置'}))}
+  if (!permitted(req,res)) return;
+  busy=true; calls++;
   try{
    let body='';for await(const chunk of req){body+=chunk;if(body.length>12000)throw Error('too large')}
    const {task,script,reference}=JSON.parse(body);
@@ -18,8 +44,8 @@ http.createServer(async(req,res)=>{
    if(!response.ok)throw Error('upstream');
    const data=await response.json();const result=JSON.parse(data.choices[0].message.content);
    res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify(result));
-  }catch{res.writeHead(502,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'AI 请求失败'}))}
+  }catch{res.writeHead(502,{'Content-Type':'application/json'});return res.end(JSON.stringify({error:'AI 请求失败'}))}finally{busy=false;}
  }
- if(url.pathname==='/api/config'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({ai:!!process.env.OPENAI_API_KEY}))}
+ if(url.pathname==='/api/config'){res.writeHead(200,{'Content-Type':'application/json'});return res.end(JSON.stringify({ai:aiReady(),vision:aiReady()}))}
  try{const name=url.pathname==='/'?'index.html':decodeURIComponent(url.pathname.slice(1));if(!/^[\w.-]+$/.test(name))throw Error();const data=await readFile(path.join(root,name));res.writeHead(200,{'Content-Type':types[path.extname(name)]||'application/octet-stream'});res.end(data)}catch{res.writeHead(404);res.end('Not found')}
 }).listen(process.env.PORT||3000,'0.0.0.0');
