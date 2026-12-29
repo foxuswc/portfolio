@@ -1,5 +1,5 @@
 import {sampleFrames} from './frames.js';
-import {DRAFT_KEY,PLANS_KEY,normalizePlan,moveShot,localShots} from './plans.js';
+import {DRAFT_KEY,PLANS_KEY,normalizePlan,moveShot,localShots,shotDuration,shotTimeline} from './plans.js';
 import {rankReferences} from './search.js';
 import {listClips,putClip,deleteClip,timeLabel,captureFrame} from './media.js';
 import {stills} from './stills.js';
@@ -143,7 +143,7 @@ function cardFor(r, inSaved = false) {
     $('feature').scrollIntoView({behavior:'smooth',block:'center'});
   }),button(compare.includes(r.id) ? '已加入对比' : '对比 +','',() => {toggleCompare(r.id); renderFeature();}));
   if (r.local) {
-    actions.append(button('播放','',() => previewClip(r)),button('删除','remove-clip',async () => {
+    actions.append(button('编辑','',() => editClip(r)),button('播放','',() => previewClip(r)),button('删除','remove-clip',async () => {
       if (!confirm('从当前浏览器删除这条视频参考？')) return;
       try {
         await deleteClip(r.id);
@@ -163,7 +163,10 @@ function cardFor(r, inSaved = false) {
   body.append(actions); card.append(thumb,body); return card;
 }
 function rankedRefs() {
-  return rankReferences(refs,currentFields(),$('filter').value).map(x => x.ref);
+  const source = $('source-filter').value;
+  const list = refs.filter(r => source === 'all' || (source === 'local' && r.local) ||
+    (source === 'builtin' && !r.local) || (source === 'favorite' && favorites.includes(r.id)));
+  return rankReferences(list,currentFields(),$('filter').value).map(x => x.ref);
 }
 function matchReasons(r) {
   return rankReferences([r],currentFields())[0]?.matches || [];
@@ -203,16 +206,28 @@ function renderBoard() {
   const body = $('board-body'); body.replaceChildren();
   if (!shots.length) {
     body.append(node('p','尚未添加镜头。可从参考生成，或手动创建。','empty'),
-      button('添加空白镜头','outline',() => {shots.push({action:'',camera:'',reason:''}); updateCounts(); persistDraft(); renderBoard();}),
+      button('添加空白镜头','outline',() => {shots.push({action:'',camera:'',reason:'',duration:5}); updateCounts(); persistDraft(); renderBoard();}),
       button('返回工作台','outline',() => navigate('workspace')));
   } else {
     if (selected) {
       body.append(node('p','参考来源 · ' + selected.title,'panel-desc'));
       if (selected.local) body.append(button('播放来源片段','outline',() => previewClip(selected)));
     }
+    const summary = node('p','','timeline-summary'); body.append(summary);
+    const updateTimeline = () => {
+      const times = shotTimeline(shots);
+      summary.textContent = '预计总时长 · ' + (times.at(-1)?.end || 0) + ' 秒';
+      body.querySelectorAll('.shot-range').forEach((el,i) => {el.textContent = times[i].start + ' – ' + times[i].end + ' 秒';});
+    };
     shots.forEach((s,i) => {
       const box = node('div',null,'shot'), head = node('div',null,'shot-head'), tools = node('div',null,'shot-tools');
       head.append(node('strong','镜头 ' + String(i+1).padStart(2,'0')),tools); box.append(head);
+      const timing = node('div',null,'shot-timing'), durationInput = node('input');
+      durationInput.type = 'number'; durationInput.min = '0.5'; durationInput.max = '600'; durationInput.step = '0.1';
+      durationInput.value = shotDuration(s.duration);
+      durationInput.setAttribute('aria-label','镜头 ' + (i+1) + ' 时长（秒）');
+      durationInput.onchange = () => {s.duration=shotDuration(durationInput.value);durationInput.value=s.duration;updateTimeline();queueDraft();};
+      timing.append(node('span','时长'),durationInput,node('span','秒'),node('span','','shot-range')); box.append(timing);
       const move = offset => {if (moveShot(shots,i,offset)) {persistDraft(); renderBoard();}};
       const up = button('上移','outline',() => move(-1)); up.disabled = i === 0;
       const down = button('下移','outline',() => move(1)); down.disabled = i === shots.length-1;
@@ -224,7 +239,8 @@ function renderBoard() {
       }
       body.append(box);
     });
-    body.append(button('添加镜头 +','outline',() => { if (shots.length >= 100) return; shots.push({action:'',camera:'',reason:''}); updateCounts(); persistDraft(); renderBoard(); }));
+    updateTimeline();
+    body.append(button('添加镜头 +','outline',() => { if (shots.length >= 100) return; shots.push({action:'',camera:'',reason:'',duration:5}); updateCounts(); persistDraft(); renderBoard(); }));
   }
   $('save').disabled = $('export').disabled = !shots.length;
 }
@@ -286,7 +302,8 @@ function renderSaved() {
 }
 $('parse').onclick = parse;
 $('search').onclick = () => {refreshSearch(); message('参考排序已更新。');};
-$('filter').oninput = renderCards;
+$('filter').oninput = refreshSearch;
+$('source-filter').onchange = refreshSearch;
 document.querySelectorAll('.nav').forEach(b => b.onclick = () => navigate(b.dataset.page));
 document.querySelector('.back').onclick = () => navigate('workspace');
 $('save').onclick = savePlan;
@@ -476,4 +493,43 @@ $('analyze-import').onclick = () => {
     $('clip-camera').value=result.camera || '';
     importMessage('已填入分析结果，请核对后保存。');
   });
+};
+
+let editingClip = null;
+function editClip(r) {
+  editingClip = r;
+  $('edit-title').value=r.title; $('edit-tags').value=r.tags.join('，');
+  $('edit-desc').value=r.desc; $('edit-camera').value=r.camera;
+  $('edit-start').value=r.start; $('edit-end').value=r.end;
+  $('edit-status').textContent='';
+  const video=$('edit-video');
+  video.onloadedmetadata=()=>{video.currentTime=r.start;$('edit-end').max=String(video.duration);};
+  video.onerror=()=>{$('edit-status').textContent='视频无法解码，仍可修改文字信息。';};
+  video.src=r.url; $('edit-dialog').showModal();
+}
+$('edit-close').onclick=()=>$('edit-dialog').close();
+$('edit-dialog').addEventListener('close',()=>{
+  const v=$('edit-video');v.pause();v.removeAttribute('src');v.load();editingClip=null;
+});
+$('edit-form').onsubmit=async e=>{
+  e.preventDefault();
+  const r=editingClip, video=$('edit-video');
+  if (!r) return;
+  const start=Number($('edit-start').value), end=Number($('edit-end').value);
+  const title=$('edit-title').value.trim(), tags=$('edit-tags').value.split(/[,，、]/).map(t=>t.trim()).filter(Boolean).slice(0,8);
+  const desc=$('edit-desc').value.trim(), camera=$('edit-camera').value.trim();
+  if (!title || !tags.length || !desc || !camera || !Number.isFinite(video.duration) ||
+      start<0 || end<=start || end>video.duration) {
+    $('edit-status').textContent='请填写完整信息，并确认起止时间在视频范围内。';return;
+  }
+  $('edit-save').disabled=true; video.pause();
+  try {
+    const thumb=await captureFrame(video,start);
+    const updated={...r,title,tags,desc,camera,start,end,thumb};
+    const {url,local,...record}=updated;
+    await putClip(record); Object.assign(r,updated);
+    $('edit-dialog').close(); renderFeature();renderCards();if(page==='saved')renderSaved();
+    message('视频参考已更新。');
+  } catch {$('edit-status').textContent='保存失败，请检查视频与浏览器存储。';}
+  finally {$('edit-save').disabled=false;}
 };
