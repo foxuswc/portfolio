@@ -1,3 +1,4 @@
+import {evaluateCase,summarizeCases} from './evaluation.js';
 import {sampleFrames} from './frames.js';
 import {DRAFT_KEY,PLANS_KEY,normalizePlan,moveShot,localShots,shotDuration,shotTimeline} from './plans.js';
 import {rankReferences} from './search.js';
@@ -77,12 +78,14 @@ function navigate(next) {
   $('workspace').hidden = next !== 'workspace';
   $('board').hidden = next !== 'board';
   $('saved').hidden = next !== 'saved';
-  $('page-title').textContent = {workspace:'创作参考工作台',board:'分镜方案',saved:'参考收藏夹'}[next];
-  $('page-sub').textContent = {workspace:'从剧本意图出发，探索表演与镜头参考。',board:'编辑镜头动作、景别和参考依据，保存你的创作方案。',saved:'集中查看收藏的参考与本机保存的方案。'}[next];
+  $('evaluation').hidden = next !== 'evaluation';
+  $('page-title').textContent = {workspace:'创作参考工作台',board:'分镜方案',saved:'参考收藏夹',evaluation:'检索效果评估'}[next];
+  $('page-sub').textContent = {workspace:'从剧本意图出发，探索表演与镜头参考。',board:'编辑镜头动作、景别和参考依据，保存你的创作方案。',saved:'集中查看收藏的参考与本机保存的方案。',evaluation:'记录人工判断，比较不同检索方式的表现。'}[next];
   document.querySelectorAll('.nav').forEach(b => b.classList.toggle('active',b.dataset.page === next));
   $('compare').hidden = next !== 'workspace' || !compare.length;
   if (next === 'board') renderBoard();
   if (next === 'saved') renderSaved();
+  if (next === 'evaluation') renderEvaluation();
   message(''); window.scrollTo({top:0,behavior:'smooth'});
 }
 function updateCounts() {
@@ -532,4 +535,74 @@ $('edit-form').onsubmit=async e=>{
     message('视频参考已更新。');
   } catch {$('edit-status').textContent='保存失败，请检查视频与浏览器存储。';}
   finally {$('edit-save').disabled=false;}
+};
+
+const EVAL_KEY='sa-evaluation-v1';
+function evaluationCases() {
+  const list=readStorage(EVAL_KEY,[]);
+  return Array.isArray(list) ? list : [];
+}
+const percent=n=>n==null ? '—' : Math.round(n*100)+'%';
+function renderEvaluation() {
+  const cases=evaluationCases(), stats=summarizeCases(cases,refs);
+  const summary=$('eval-summary');summary.replaceChildren();
+  for (const [label,value,detail] of [
+    ['有效案例',String(stats.count),'已标注 '+stats.total+' 个'],
+    ['意图匹配 P@3',percent(stats.matched.precision),'关键词 '+percent(stats.keyword.precision)],
+    ['参考采纳率',percent(stats.adoption),'已记录 '+stats.decisions+' 个案例'],
+    ['意图匹配 Recall@3',percent(stats.matched.recall),'关键词 '+percent(stats.keyword.recall)],
+    ['意图匹配 MRR',stats.matched.rr==null?'—':stats.matched.rr.toFixed(2),'关键词 '+(stats.keyword.rr==null?'—':stats.keyword.rr.toFixed(2))],
+    ['平均选材耗时',stats.seconds==null?'—':stats.seconds.toFixed(1)+' 秒','仅统计手动记录']
+  ]) {
+    const card=node('div',null,'metric');card.append(node('small',label),node('strong',value),node('small',detail));summary.append(card);
+  }
+  const choices=$('eval-references');choices.replaceChildren();
+  for (const r of refs) {
+    const l=node('label'),input=node('input');input.type='checkbox';input.value=String(r.id);
+    l.append(input,node('span',r.title));choices.append(l);
+  }
+  const area=$('eval-cases');area.replaceChildren();
+  if (!cases.length) area.append(node('p','暂无测试记录。请先标注一个案例。','empty'));
+  for (const c of cases) {
+    const row=node('article',null,'eval-case'), result=evaluateCase(c,refs);
+    row.append(node('strong',c.name),node('p',c.description || ''));
+    if (result) {
+      const table=node('table',null,'eval-table');
+      const head=node('tr');for(const t of ['方式','P@3','Recall@3','前 3 条参考']) head.append(node('th',t));
+      table.append(head);
+      for(const [key,label,ids] of [['keyword','关键词',result.keywordIds],['matched','意图匹配',result.matchedIds]]) {
+        const tr=node('tr');
+        for (const v of [label,percent(result[key].precision),percent(result[key].recall),
+          ids.map(id=>refs.find(r=>r.id===id)?.title || '已删除').join('、')]) tr.append(node('td',v));
+        table.append(tr);
+      }
+      row.append(table);
+      if (result.missing) row.append(node('p','部分标注参考已删除，当前指标仅基于仍存在的参考。'));
+    } else row.append(node('p','缺少仍存在的相关参考，暂不计入检索指标。'));
+    row.append(button('删除记录','quiet',()=>{
+      if (!confirm('删除此评估记录？')) return;
+      if (writeStorage(EVAL_KEY,evaluationCases().filter(x=>x.id!==c.id))) renderEvaluation();
+    }));
+    area.append(row);
+  }
+}
+let evalIntentSnapshot=null, evalIntentText='';
+$('eval-current').onclick=()=>{
+  evalIntentSnapshot=currentFields();
+  $('eval-intent').value=Object.entries(currentFields()).map(([k,v])=>fields[k]+'：'+v).join('；');
+  evalIntentText=$('eval-intent').value;
+};
+$('eval-form').onsubmit=e=>{
+  e.preventDefault();
+  const chosen=new Set([...$('eval-references').querySelectorAll('input:checked')].map(x=>x.value));
+  const relevant=refs.filter(r=>chosen.has(String(r.id))).map(r=>r.id);
+  if (!relevant.length) {$('eval-status').textContent='请至少标注一条相关参考。';return;}
+  const description=$('eval-intent').value.trim(), name=$('eval-name').value.trim();
+  if (!description || !name) {$('eval-status').textContent='请填写案例名称和意图。';return;}
+  const adopted=$('eval-adopted').value, seconds=Number($('eval-seconds').value);
+  const record={id:crypto.randomUUID(),name,description,intent:evalIntentSnapshot && description===evalIntentText.trim()?evalIntentSnapshot:{...localParse(description),performance:description},relevant,
+    adopted:adopted==='yes'?true:adopted==='no'?false:null,seconds:seconds>0?seconds:null};
+  if (writeStorage(EVAL_KEY,[record,...evaluationCases()])) {
+    $('eval-form').reset();evalIntentSnapshot=null;renderEvaluation();$('eval-status').textContent='测试案例已保存。';
+  }
 };
